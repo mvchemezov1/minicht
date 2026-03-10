@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="utf-8">
+    <title>WebSocket чат</title>
+    <style>
+        body { font-family: Arial; max-width: 600px; margin: auto; padding: 20px; }
+        #messages { border: 1px solid #ccc; height: 300px; overflow-y: scroll; padding: 10px; margin-bottom: 10px; }
+        .message { margin: 5px 0; }
+        .system { color: gray; font-style: italic; }
+        .file-link { color: blue; cursor: pointer; text-decoration: underline; }
+        #emoji-panel { display: none; position: absolute; background: white; border: 1px solid #aaa; padding: 5px; }
+        .emoji-btn { font-size: 24px; margin: 2px; cursor: pointer; border: none; background: none; }
+        #file-input { display: none; }
+    </style>
+</head>
+<body>
+    <h2>Чат</h2>
+    <div id="messages"></div>
+    <input type="text" id="nickname" placeholder="Ваш ник" value="User" />
+    <button id="connect">Подключиться</button>
+    <button id="disconnect" disabled>Отключиться</button>
+    <br><br>
+    <div id="chat-controls" style="display:none;">
+        <input type="text" id="message-input" placeholder="Введите сообщение" style="width:70%" />
+        <button id="send-text">Отправить</button>
+        <button id="emoji-button">😊</button>
+        <button id="file-button">📎 Файл</button>
+        <input type="file" id="file-input" />
+    </div>
+
+    <div id="emoji-panel">
+        <button class="emoji-btn">😊</button>
+        <button class="emoji-btn">😢</button>
+        <button class="emoji-btn">😄</button>
+        <button class="emoji-btn">😍</button>
+        <button class="emoji-btn">😎</button>
+        <button class="emoji-btn">😱</button>
+        <button class="emoji-btn">😈</button>
+    </div>
+
+    <script>
+        let ws = null;
+        let nickname = '';
+
+        const messagesDiv = document.getElementById('messages');
+        const nicknameInput = document.getElementById('nickname');
+        const connectBtn = document.getElementById('connect');
+        const disconnectBtn = document.getElementById('disconnect');
+        const chatControls = document.getElementById('chat-controls');
+        const messageInput = document.getElementById('message-input');
+        const sendTextBtn = document.getElementById('send-text');
+        const emojiBtn = document.getElementById('emoji-button');
+        const emojiPanel = document.getElementById('emoji-panel');
+        const fileBtn = document.getElementById('file-button');
+        const fileInput = document.getElementById('file-input');
+
+        // Функция добавления сообщения в окно
+        function addMessage(msg, isSystem = false) {
+            const div = document.createElement('div');
+            div.className = 'message' + (isSystem ? ' system' : '');
+            div.innerHTML = msg;
+            messagesDiv.appendChild(div);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        // Подключение к серверу
+        connectBtn.onclick = () => {
+            nickname = nicknameInput.value.trim() || 'Anonymous';
+            ws = new WebSocket('ws://localhost:8765');
+
+            ws.onopen = () => {
+                addMessage('Подключено к серверу', true);
+                ws.send(JSON.stringify({ nickname: nickname }));
+                connectBtn.disabled = true;
+                disconnectBtn.disabled = false;
+                chatControls.style.display = 'block';
+            };
+
+            ws.onmessage = (event) => {
+                let data;
+                try {
+                    data = JSON.parse(event.data);
+                } catch {
+                    // Если не JSON, выводим как есть
+                    addMessage(event.data);
+                    return;
+                }
+
+                if (data.type === 'text') {
+                    addMessage(`<b>${data.sender}:</b> ${data.content}`);
+                } else if (data.type === 'emoji') {
+                    addMessage(`<b>${data.sender}:</b> ${data.emoji}`);
+                } else if (data.type === 'file') {
+                    // Предполагаем, что сервер пересылает JSON с base64 файла
+                    // Но для веба лучше не грузить большие base64 прямо в DOM, а предложить скачать
+                    if (data.data) {
+                        const link = document.createElement('a');
+                        link.href = 'data:application/octet-stream;base64,' + data.data;
+                        link.download = data.filename;
+                        link.textContent = data.filename;
+                        addMessage(`<b>${data.sender}:</b> файл: <a href="${link.href}" download="${data.filename}">${data.filename}</a> (нажмите для скачивания)`);
+                    } else {
+                        addMessage(`<b>${data.sender}:</b> отправил файл ${data.filename}`);
+                    }
+                } else {
+                    addMessage(event.data);
+                }
+            };
+
+            ws.onclose = () => {
+                addMessage('Соединение закрыто', true);
+                connectBtn.disabled = false;
+                disconnectBtn.disabled = true;
+                chatControls.style.display = 'none';
+                ws = null;
+            };
+        };
+
+        // Отключение
+        disconnectBtn.onclick = () => {
+            if (ws) {
+                ws.close();
+            }
+        };
+
+        // Отправка текста
+        sendTextBtn.onclick = () => {
+            const text = messageInput.value.trim();
+            if (text && ws) {
+                ws.send(JSON.stringify({ type: 'text', content: text }));
+                messageInput.value = '';
+            }
+        };
+
+        messageInput.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') sendTextBtn.click();
+        });
+
+        // Эмодзи
+        emojiBtn.onclick = (e) => {
+            const rect = emojiBtn.getBoundingClientRect();
+            emojiPanel.style.display = 'block';
+            emojiPanel.style.top = rect.bottom + window.scrollY + 'px';
+            emojiPanel.style.left = rect.left + 'px';
+        };
+
+        document.querySelectorAll('.emoji-btn').forEach(btn => {
+            btn.onclick = () => {
+                const emoji = btn.textContent;
+                if (ws) {
+                    ws.send(JSON.stringify({ type: 'emoji', emoji: emoji }));
+                }
+                emojiPanel.style.display = 'none';
+            };
+        });
+
+        // Закрыть панель эмодзи при клике вне
+        document.addEventListener('click', (e) => {
+            if (!emojiBtn.contains(e.target) && !emojiPanel.contains(e.target)) {
+                emojiPanel.style.display = 'none';
+            }
+        });
+
+        // Файл
+        fileBtn.onclick = () => {
+            fileInput.click();
+        };
+
+        fileInput.onchange = () => {
+            const file = fileInput.files[0];
+            if (!file || !ws) return;
+
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const base64Data = e.target.result.split(',')[1]; // убираем префикс data:*/*;base64,
+                ws.send(JSON.stringify({
+                    type: 'file',
+                    filename: file.name,
+                    data: base64Data
+                }));
+                addMessage(`<i>Вы отправили файл ${file.name}</i>`, true);
+            };
+            reader.readAsDataURL(file);
+            fileInput.value = ''; // сброс
+        };
+    </script>
+</body>
+</html>
